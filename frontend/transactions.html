@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Transactions — Inventory System</title>
+<link rel="stylesheet" href="style.css"/>
+<style>
+  .type-badge-in  { background:rgba(34,197,94,0.15);  color:var(--green); border:1px solid rgba(34,197,94,0.3);  padding:2px 10px; border-radius:20px; font-size:12px; font-weight:600; }
+  .type-badge-out { background:rgba(239,68,68,0.15);  color:var(--red);   border:1px solid rgba(239,68,68,0.3);  padding:2px 10px; border-radius:20px; font-size:12px; font-weight:600; }
+  .products-cell  { font-size:12.5px; color:var(--text-dim); max-width:260px; }
+
+  /* 4-column row: product | unit price (editable) | qty | remove */
+  .product-row,
+  .product-row-header {
+    display: grid;
+    grid-template-columns: 1fr 110px 90px 36px;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .product-row-header span {
+    font-size:11px; font-weight:600; color:var(--text-muted);
+    text-transform:uppercase; letter-spacing:0.4px;
+  }
+
+  /* highlight auto-filled price so user knows it came from product */
+  .row-price { background: rgba(59,130,246,0.08) !important; }
+  .row-price:focus { background: var(--surface2) !important; }
+
+  .stock-info {
+    font-size:11.5px; color:var(--text-muted);
+    margin-bottom:12px; padding:8px 12px;
+    background:rgba(255,255,255,0.03);
+    border:1px solid var(--border);
+    border-radius:8px;
+    display:none;
+  }
+  .stock-info.show { display:block; }
+  .stock-warn { color:var(--orange); font-weight:600; }
+  .stock-ok   { color:var(--green);  font-weight:600; }
+</style>
+</head>
+<body>
+
+<div id="navHolder"></div>
+
+<main>
+  <div class="page-header">
+    <h1 class="page-title">Transactions</h1>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-green" onclick="openTx('IN')">+ New Stock IN</button>
+      <button class="btn btn-red"   onclick="openTx('OUT')">+ New Stock OUT</button>
+    </div>
+  </div>
+
+  <div id="alert" class="alert"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th><th>Date</th><th>Type</th>
+          <th>User</th><th>Supplier</th><th>Products</th>
+        </tr>
+      </thead>
+      <tbody id="txBody">
+        <tr class="loading-row"><td colspan="6">Loading...</td></tr>
+      </tbody>
+    </table>
+    <div class="table-footer" id="txCount"></div>
+  </div>
+</main>
+
+<!-- Modal -->
+<div class="modal-overlay" id="txModal">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <span class="modal-title" id="txModalTitle">New Stock IN</span>
+      <button class="modal-close" onclick="closeTx()">✕</button>
+    </div>
+
+    <div id="txAlert" class="alert alert-error"></div>
+
+    <div class="form-row">
+      <!-- Supplier — only shown for IN -->
+      <div class="form-group" id="supplierGroup">
+        <label>Supplier <span style="color:var(--text-muted);font-weight:400;font-size:11px">(who is delivering)</span></label>
+        <select id="fSupplier">
+          <option value="">Select supplier</option>
+        </select>
+      </div>
+      <!-- User auto-filled from login -->
+      <div class="form-group">
+        <label>Recorded By</label>
+        <input type="text" id="fUser" readonly/>
+      </div>
+    </div>
+
+    <!-- Product rows -->
+    <label style="display:block;margin-bottom:8px">
+      Products
+      <span id="typeHint" style="color:var(--text-muted);font-weight:400;font-size:11.5px;margin-left:6px"></span>
+    </label>
+
+    <div class="product-row-header">
+      <span>Product</span>
+      <span>Unit Price <span style="font-size:10px;color:var(--accent)">(auto-filled, editable)</span></span>
+      <span>Qty</span>
+      <span></span>
+    </div>
+
+    <div id="productRows"></div>
+
+    <button class="btn btn-ghost btn-sm" onclick="addRow()" style="margin-bottom:12px">+ Add Row</button>
+
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeTx()">Cancel</button>
+      <button class="btn btn-green" id="submitBtn" onclick="submitTx()">+ Submit</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  requireAuth();
+  document.getElementById("navHolder").innerHTML = buildNav("Transactions");
+
+  let currentType  = "IN";
+  let allProducts  = [];   // full product objects with price + quantity
+  let allSuppliers = [];
+
+  // ── Load transaction table ────────────────────────────────
+  async function loadTransactions() {
+    const res = await apiFetch("/transaction/view");
+    if (!res) return;
+    renderTable(await res.json());
+  }
+
+  function renderTable(txList) {
+    const tbody = document.getElementById("txBody");
+    const count = document.getElementById("txCount");
+
+    if (!txList.length) {
+      tbody.innerHTML = `<tr><td colspan="6">
+        <div class="empty-state"><p>No transactions yet</p></div></td></tr>`;
+      count.textContent = "Showing 0 transactions";
+      return;
+    }
+
+    tbody.innerHTML = txList.map(tx => {
+      const badge = tx.type === "IN"
+        ? `<span class="type-badge-in">IN</span>`
+        : `<span class="type-badge-out">OUT</span>`;
+      const productSummary = tx.details
+        .map(d => `${d.productName} ×${d.qty} @₹${d.UnitPrice}`).join(", ");
+      const dateStr = tx.transactionDate
+        ? new Date(tx.transactionDate).toLocaleString("en-IN",
+            { dateStyle:"short", timeStyle:"short" })
+        : "—";
+      return `
+        <tr>
+          <td>${tx.transactionID}</td>
+          <td>${dateStr}</td>
+          <td>${badge}</td>
+          <td style="color:var(--text)">${tx.userName || "—"}</td>
+          <td>${tx.supplierName || "—"}</td>
+          <td class="products-cell">${productSummary || "—"}</td>
+        </tr>`;
+    }).join("");
+
+    count.textContent =
+      `Showing 1 to ${txList.length} of ${txList.length} transactions`;
+  }
+
+  // ── Open modal ────────────────────────────────────────────
+  async function openTx(type) {
+    currentType = type;
+    document.getElementById("txModalTitle").textContent =
+      type === "IN" ? "New Stock IN" : "New Stock OUT";
+
+    // Supplier field only for IN
+    document.getElementById("supplierGroup").style.display =
+      type === "IN" ? "block" : "none";
+
+    // Helpful hint under "Products" label
+    document.getElementById("typeHint").textContent = type === "IN"
+      ? "— adding stock"
+      : "— removing stock (will be blocked if quantity is insufficient)";
+
+    document.getElementById("fUser").value =
+      `${getUserName()} (userID: ${getUserID()})`;
+
+    // Fetch suppliers + products fresh each open so stock values are current
+    const [sr, pr] = await Promise.all([
+      apiFetch("/supplier/view"),
+      apiFetch("/product/view")
+    ]);
+    if (sr) allSuppliers = await sr.json();
+    if (pr) allProducts  = await pr.json();
+
+    // Populate supplier dropdown
+    document.getElementById("fSupplier").innerHTML =
+      `<option value="">Select supplier</option>` +
+      allSuppliers.map(s =>
+        `<option value="${s.supplierID}">${s.SupplierName}</option>`
+      ).join("");
+
+    // Reset rows
+    document.getElementById("productRows").innerHTML = "";
+    addRow();
+
+    document.getElementById("txAlert").classList.remove("show");
+    document.getElementById("txModal").classList.add("open");
+  }
+
+  function closeTx() {
+    document.getElementById("txModal").classList.remove("open");
+  }
+
+  // ── Add a product row ─────────────────────────────────────
+  function addRow() {
+    const container = document.getElementById("productRows");
+    const idx = Date.now();
+
+    const opts = allProducts.map(p =>
+      `<option value="${p.productID}"
+               data-price="${p.price}"
+               data-stock="${p.quantity}"
+               data-minstock="${p.MinStockLevel}">
+         ${p.name} (stock: ${p.quantity})
+       </option>`
+    ).join("");
+
+    const row = document.createElement("div");
+    row.className = "product-row";
+    row.id = `row-${idx}`;
+    row.innerHTML = `
+      <select class="row-product" onchange="onProductChange(this, '${idx}')">
+        <option value="">Select product</option>
+        ${opts}
+      </select>
+      <input class="row-price" type="number" placeholder="Auto-filled" min="0"
+             title="Price is auto-filled from product — you can edit it"/>
+      <input class="row-qty" type="number" placeholder="Qty" min="1"
+             oninput="checkStock(this, '${idx}')"/>
+      <button class="btn-remove" onclick="removeRow('row-${idx}')">🗑</button>
+    `;
+
+    // Stock info bar below this row
+    const info = document.createElement("div");
+    info.className = "stock-info";
+    info.id = `info-${idx}`;
+    row.after(info);      // insert after row, before next row
+    // Actually append both inside a wrapper so they stay together
+    const wrapper = document.createElement("div");
+    wrapper.id = `wrap-${idx}`;
+    wrapper.appendChild(row);
+    wrapper.appendChild(info);
+    container.appendChild(wrapper);
+  }
+
+  // ── When product is selected → auto-fill price, show stock info ──
+  function onProductChange(selectEl, idx) {
+    const selected = selectEl.options[selectEl.selectedIndex];
+    const price    = selected.dataset.price;
+    const stock    = parseInt(selected.dataset.stock);
+    const minStock = parseInt(selected.dataset.minstock);
+    const wrap     = document.getElementById(`wrap-${idx}`);
+    const priceEl  = wrap.querySelector(".row-price");
+    const infoEl   = document.getElementById(`info-${idx}`);
+
+    if (!selectEl.value) {
+      priceEl.value = "";
+      infoEl.classList.remove("show");
+      return;
+    }
+
+    // Auto-fill price from product table — user can still edit it
+    priceEl.value = price;
+
+    // Show stock status
+    const isLow = stock <= minStock;
+    infoEl.classList.add("show");
+
+    if (currentType === "OUT") {
+      infoEl.innerHTML = `Current stock: <span class="${isLow ? 'stock-warn' : 'stock-ok'}">${stock}</span>
+        ${isLow ? " ⚠ Low stock — proceed with caution" : " — sufficient stock available"}`;
+    } else {
+      infoEl.innerHTML = `Current stock: <span class="${isLow ? 'stock-warn' : 'stock-ok'}">${stock}</span>
+        — will increase after this IN transaction`;
+    }
+  }
+
+  // ── Live OUT qty check against available stock ────────────
+  function checkStock(qtyEl, idx) {
+    if (currentType !== "OUT") return;
+    const wrap     = document.getElementById(`wrap-${idx}`);
+    const selectEl = wrap.querySelector(".row-product");
+    const infoEl   = document.getElementById(`info-${idx}`);
+    if (!selectEl.value) return;
+
+    const selected = selectEl.options[selectEl.selectedIndex];
+    const stock    = parseInt(selected.dataset.stock);
+    const minStock = parseInt(selected.dataset.minstock);
+    const qty      = parseInt(qtyEl.value) || 0;
+
+    if (qty > stock) {
+      infoEl.classList.add("show");
+      infoEl.innerHTML = `Current stock: <span class="stock-warn">${stock}</span>
+        ⚠ You are trying to remove <strong>${qty}</strong> but only <strong>${stock}</strong> available — this will fail.`;
+      qtyEl.style.borderColor = "var(--red)";
+    } else {
+      const remaining = stock - qty;
+      const isLow = remaining <= minStock;
+      infoEl.classList.add("show");
+      infoEl.innerHTML = `Current stock: <span class="${isLow ? 'stock-warn':'stock-ok'}">${stock}</span>
+        — after this OUT: <strong>${remaining}</strong> remaining
+        ${isLow ? '<span class="stock-warn"> (will be Low Stock)</span>' : ''}`;
+      qtyEl.style.borderColor = "";
+    }
+  }
+
+  function removeRow(id) {
+    const rows = document.querySelectorAll(".product-row");
+    if (rows.length === 1) {
+      showAlert("txAlert", "At least one product row is required.");
+      return;
+    }
+    // Remove the wrapper (row + info bar)
+    const row = document.getElementById(id);
+    row?.closest("[id^='wrap-']")?.remove();
+  }
+
+  // ── Submit ────────────────────────────────────────────────
+  async function submitTx() {
+    const btn = document.getElementById("submitBtn");
+
+    // 1. Supplier required for IN
+    const supplierVal = document.getElementById("fSupplier").value;
+    if (currentType === "IN" && !supplierVal) {
+      showAlert("txAlert", "Please select a supplier for Stock IN.");
+      return;
+    }
+
+    // 2. Collect and validate all rows
+    const rows = document.querySelectorAll(".product-row");
+    const details = [];
+    const seenProducts = new Set();
+
+    for (const row of rows) {
+      const selectEl  = row.querySelector(".row-product");
+      const productID = selectEl.value;
+      const UnitPrice = row.querySelector(".row-price").value;
+      const qty       = row.querySelector(".row-qty").value;
+
+      if (!productID) {
+        showAlert("txAlert", "Please select a product for all rows.");
+        return;
+      }
+      if (!UnitPrice || +UnitPrice < 0) {
+        showAlert("txAlert", "Unit Price must be 0 or more. Auto-filled values can be edited.");
+        return;
+      }
+      if (!qty || +qty <= 0) {
+        showAlert("txAlert", "Quantity must be greater than 0 for all rows.");
+        return;
+      }
+
+      // Prevent same product twice in one transaction
+      if (seenProducts.has(+productID)) {
+        const name = selectEl.options[selectEl.selectedIndex].text.split(" (")[0];
+        showAlert("txAlert", `"${name}" is added twice. Combine them into one row.`);
+        return;
+      }
+      seenProducts.add(+productID);
+
+      // Front-end stock check for OUT
+      if (currentType === "OUT") {
+        const selected = selectEl.options[selectEl.selectedIndex];
+        const available = parseInt(selected.dataset.stock);
+        if (+qty > available) {
+          const name = selectEl.options[selectEl.selectedIndex].text.split(" (")[0];
+          showAlert("txAlert",
+            `Insufficient stock for "${name}". Available: ${available}, Requested: ${qty}.`);
+          return;
+        }
+      }
+
+      details.push({ productID: +productID, UnitPrice: +UnitPrice, qty: +qty });
+    }
+
+    // 3. Build body — only add supplierID for IN
+    const body = { type: currentType, userID: +getUserID(), details };
+    if (currentType === "IN") body.supplierID = +supplierVal;
+    // OUT: supplierID intentionally omitted (not even null)
+
+    btn.disabled = true;
+    btn.textContent = "Submitting...";
+
+    try {
+      const res = await apiFetch("/transaction/add", {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+
+      if (!res) return;
+      const data = await res.json();
+
+      if (!res.ok) {
+        showAlert("txAlert", data.error || data.message || "Transaction failed.");
+        return;
+      }
+
+      closeTx();
+      localStorage.setItem("productsNeedRefresh", "true");
+      allProducts = [];   // force fresh fetch next open
+      loadTransactions();
+      showAlert("alert",
+        `Stock ${currentType} recorded! Product quantities updated.`, "success");
+
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "+ Submit";
+    }
+  }
+
+  loadTransactions();
+</script>
+</body>
+</html>

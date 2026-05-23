@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Suppliers — Inventory System</title>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<div id="navHolder"></div>
+
+<main>
+  <div class="page-header">
+    <h1 class="page-title">Suppliers</h1>
+    <button class="btn btn-green" id="addBtn" onclick="openAdd()" style="display:none">+ Add Supplier</button>
+  </div>
+
+  <div id="alert" class="alert"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Phone</th>
+          <th>Address</th>
+          <th id="actionsHead">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="supplierBody">
+        <tr class="loading-row"><td colspan="5">Loading...</td></tr>
+      </tbody>
+    </table>
+    <div class="table-footer" id="supplierCount"></div>
+  </div>
+</main>
+
+<!-- Add / Edit Modal -->
+<div class="modal-overlay" id="supplierModal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="modalTitle">Add Supplier</span>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+
+    <div id="modalAlert" class="alert alert-error"></div>
+
+    <div class="form-group">
+      <label>Supplier Name</label>
+      <input type="text" id="fName" placeholder="Enter supplier name"/>
+    </div>
+    <div class="form-group">
+      <label>Phone</label>
+      <input type="text" id="fPhone" placeholder="Enter phone number"/>
+    </div>
+    <div class="form-group">
+      <label>Address</label>
+      <input type="text" id="fAddress" placeholder="Enter address"/>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveSupplier()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  requireAuth();
+  document.getElementById("navHolder").innerHTML = buildNav("Suppliers");
+
+  const isAdmin = getUserRole() === "admin";
+  if (isAdmin) document.getElementById("addBtn").style.display = "inline-flex";
+  else         document.getElementById("actionsHead").style.display = "none";
+
+  let editingID = null;
+  let allSuppliers = [];
+
+  async function loadSuppliers() {
+    const res = await apiFetch("/supplier/view");
+    if (!res) return;
+    allSuppliers = await res.json();
+    renderTable(allSuppliers);
+  }
+
+  function renderTable(suppliers) {
+    const tbody = document.getElementById("supplierBody");
+    const count = document.getElementById("supplierCount");
+
+    if (!suppliers.length) {
+      tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state"><p>No suppliers found</p></div></td></tr>`;
+      count.textContent = "Showing 0 suppliers";
+      return;
+    }
+
+    tbody.innerHTML = suppliers.map(s => {
+      const actions = isAdmin ? `
+        <div class="actions">
+          <button class="btn btn-orange btn-sm" onclick="openEdit(${s.supplierID})">Update</button>
+          <button class="btn btn-red btn-sm" onclick="deleteSupplier(${s.supplierID})">Delete</button>
+        </div>` : "";
+
+      return `
+        <tr>
+          <td>${s.supplierID}</td>
+          <td style="color:var(--text);font-weight:500">${s.SupplierName}</td>
+          <td>${s.Phone || "—"}</td>
+          <td>${s.address || "—"}</td>
+          ${isAdmin ? `<td>${actions}</td>` : ""}
+        </tr>`;
+    }).join("");
+
+    count.textContent = `Showing 1 to ${suppliers.length} of ${suppliers.length} suppliers`;
+  }
+
+  function openAdd() {
+    editingID = null;
+    document.getElementById("modalTitle").textContent = "Add Supplier";
+    ["fName","fPhone","fAddress"].forEach(id => document.getElementById(id).value = "");
+    document.getElementById("supplierModal").classList.add("open");
+  }
+
+  function openEdit(id) {
+    const s = allSuppliers.find(x => x.supplierID === id);
+    if (!s) return;
+    editingID = id;
+    document.getElementById("modalTitle").textContent = "Update Supplier";
+    document.getElementById("fName").value    = s.SupplierName;
+    document.getElementById("fPhone").value   = s.Phone || "";
+    document.getElementById("fAddress").value = s.address || "";
+    document.getElementById("supplierModal").classList.add("open");
+  }
+
+  function closeModal() {
+    document.getElementById("supplierModal").classList.remove("open");
+    document.getElementById("modalAlert").classList.remove("show");
+  }
+
+  async function saveSupplier() {
+    const SupplierName = document.getElementById("fName").value.trim();
+    const Phone        = document.getElementById("fPhone").value.trim();
+    const address      = document.getElementById("fAddress").value.trim();
+
+    if (!SupplierName) {
+      showAlert("modalAlert", "Supplier name is required.");
+      return;
+    }
+
+    let res;
+    if (editingID) {
+      res = await apiFetch(`/supplier/update/${editingID}`, {
+        method: "PUT",
+        body: JSON.stringify({ SupplierName, Phone, address })
+      });
+    } else {
+      res = await apiFetch("/supplier/add", {
+        method: "POST",
+        body: JSON.stringify({ SupplierName, Phone, address })
+      });
+    }
+
+    if (!res) return;
+    const data = await res.json();
+    if (!res.ok) { showAlert("modalAlert", data.message || "Something went wrong."); return; }
+
+    closeModal();
+    loadSuppliers();
+    showAlert("alert", editingID ? "Supplier updated!" : "Supplier added!", "success");
+  }
+
+  async function deleteSupplier(id) {
+    if (!confirm("Delete this supplier?")) return;
+    const res = await apiFetch(`/supplier/delete/${id}`, { method: "DELETE" });
+    if (!res) return;
+    if (res.ok) { loadSuppliers(); showAlert("alert", "Supplier deleted.", "success"); }
+    else { const d = await res.json(); showAlert("alert", d.message || "Delete failed."); }
+  }
+
+  loadSuppliers();
+</script>
+</body>
+</html>

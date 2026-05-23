@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Products — Inventory System</title>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<div id="navHolder"></div>
+
+<main>
+  <div class="page-header">
+    <h1 class="page-title">Products</h1>
+    <button class="btn btn-green" id="addBtn" onclick="openAdd()" style="display:none">+ Add Product</button>
+  </div>
+
+  <div class="toolbar">
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="searchInput" placeholder="Search by product name" oninput="handleSearch()"/>
+    </div>
+  </div>
+
+  <div id="alert" class="alert"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Price</th>
+          <th>Quantity</th>
+          <th>Min Stock</th>
+          <th>Category</th>
+          <th>Status</th>
+          <th id="actionsHead">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="productBody">
+        <tr class="loading-row"><td colspan="8">Loading...</td></tr>
+      </tbody>
+    </table>
+    <div class="table-footer" id="productCount"></div>
+  </div>
+</main>
+
+<!-- Add / Edit Modal -->
+<div class="modal-overlay" id="productModal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="modalTitle">Add Product</span>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+
+    <div id="modalAlert" class="alert alert-error"></div>
+
+    <div class="form-group">
+      <label>Name</label>
+      <input type="text" id="fName" placeholder="Enter product name"/>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Price</label>
+        <input type="number" id="fPrice" placeholder="Enter price"/>
+      </div>
+      <div class="form-group">
+        <label>Min Stock Level</label>
+        <input type="number" id="fMinStock" placeholder="Enter min stock level"/>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Category</label>
+      <select id="fCategory">
+        <option value="">Select category</option>
+        <option value="Food">Food</option>
+        <option value="Grocery">Grocery</option>
+        <option value="Personal Care">Personal Care</option>
+        <option value="Electronics">Electronics</option>
+        <option value="Stationery">Stationery</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <!-- Quantity only on Add -->
+    <div class="form-group" id="qtyGroup">
+      <label>Initial Quantity</label>
+      <input type="number" id="fQty" placeholder="Enter initial quantity"/>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveProduct()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  requireAuth();
+  document.getElementById("navHolder").innerHTML = buildNav("Products");
+
+  const isAdmin = getUserRole() === "admin";
+  if (isAdmin) {
+    document.getElementById("addBtn").style.display = "inline-flex";
+  } else {
+    document.getElementById("actionsHead").style.display = "none";
+  }
+
+  let editingID = null;
+  let allProducts = [];
+
+  // ── Load products ──────────────────────────────────
+  async function loadProducts() {
+    const res = await apiFetch("/product/view");
+    if (!res) return;
+    allProducts = await res.json();
+    renderTable(allProducts);
+  }
+
+  function renderTable(products) {
+    const tbody = document.getElementById("productBody");
+    const count = document.getElementById("productCount");
+
+    if (!products.length) {
+      tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><p>No products found</p></div></td></tr>`;
+      count.textContent = "Showing 0 products";
+      return;
+    }
+
+    tbody.innerHTML = products.map(p => {
+      const isLow = p.quantity <= p.MinStockLevel;
+      const statusBadge = isLow
+        ? `<span class="badge badge-red">Low Stock</span>`
+        : `<span class="badge badge-green">Available</span>`;
+
+      const actions = isAdmin ? `
+        <div class="actions">
+          <button class="btn btn-orange btn-sm" onclick="openEdit(${p.productID})">Update</button>
+          <button class="btn btn-red btn-sm" onclick="deleteProduct(${p.productID})">Delete</button>
+        </div>` : "";
+
+      return `
+        <tr>
+          <td>${p.productID}</td>
+          <td style="color:var(--text);font-weight:500">${p.name}</td>
+          <td>₹${p.price}</td>
+          <td>${p.quantity}</td>
+          <td>${p.MinStockLevel}</td>
+          <td>${p.category || "—"}</td>
+          <td>${statusBadge}</td>
+          ${isAdmin ? `<td>${actions}</td>` : ""}
+        </tr>`;
+    }).join("");
+
+    count.textContent = `Showing 1 to ${products.length} of ${products.length} products`;
+  }
+
+  // ── Search ─────────────────────────────────────────
+  let searchTimer;
+  async function handleSearch() {
+    clearTimeout(searchTimer);
+    const q = document.getElementById("searchInput").value.trim();
+    searchTimer = setTimeout(async () => {
+      if (!q) { renderTable(allProducts); return; }
+      const res = await apiFetch(`/product/search?name=${encodeURIComponent(q)}`);
+      if (!res) return;
+      const data = await res.json();
+      renderTable(data);
+    }, 300);
+  }
+
+  // ── Add modal ──────────────────────────────────────
+  function openAdd() {
+    editingID = null;
+    document.getElementById("modalTitle").textContent = "Add Product";
+    document.getElementById("qtyGroup").style.display = "block";
+    ["fName","fPrice","fMinStock","fQty"].forEach(id => document.getElementById(id).value = "");
+    document.getElementById("fCategory").value = "";
+    document.getElementById("productModal").classList.add("open");
+  }
+
+  // ── Edit modal ─────────────────────────────────────
+  function openEdit(id) {
+    const p = allProducts.find(x => x.productID === id);
+    if (!p) return;
+    editingID = id;
+    document.getElementById("modalTitle").textContent = "Update Product";
+    document.getElementById("qtyGroup").style.display = "none";
+    document.getElementById("fName").value = p.name;
+    document.getElementById("fPrice").value = p.price;
+    document.getElementById("fMinStock").value = p.MinStockLevel;
+    document.getElementById("fCategory").value = p.category || "";
+    document.getElementById("productModal").classList.add("open");
+  }
+
+  function closeModal() {
+    document.getElementById("productModal").classList.remove("open");
+    document.getElementById("modalAlert").classList.remove("show");
+  }
+
+  // ── Save (add or update) ───────────────────────────
+  async function saveProduct() {
+    const name     = document.getElementById("fName").value.trim();
+    const price    = document.getElementById("fPrice").value;
+    const minStock = document.getElementById("fMinStock").value;
+    const category = document.getElementById("fCategory").value;
+
+    if (!name || !price || !minStock) {
+      showAlert("modalAlert", "Name, Price and Min Stock are required.");
+      return;
+    }
+
+    let res;
+    if (editingID) {
+      res = await apiFetch(`/product/update/${editingID}`, {
+        method: "PUT",
+        body: JSON.stringify({ name, price: +price, MinStockLevel: +minStock, category })
+      });
+    } else {
+      const qty = document.getElementById("fQty").value;
+      if (!qty) { showAlert("modalAlert", "Initial quantity is required."); return; }
+      res = await apiFetch("/product/add", {
+        method: "POST",
+        body: JSON.stringify({ name, price: +price, quantity: +qty, MinStockLevel: +minStock, category })
+      });
+    }
+
+    if (!res) return;
+    const data = await res.json();
+
+    if (!res.ok) { showAlert("modalAlert", data.message || "Something went wrong."); return; }
+
+    closeModal();
+    loadProducts();
+    showAlert("alert", editingID ? "Product updated!" : "Product added!", "success");
+  }
+
+  // ── Delete ─────────────────────────────────────────
+  async function deleteProduct(id) {
+    if (!confirm("Delete this product?")) return;
+    const res = await apiFetch(`/product/delete/${id}`, { method: "DELETE" });
+    if (!res) return;
+    if (res.ok) { loadProducts(); showAlert("alert", "Product deleted.", "success"); }
+    else { const d = await res.json(); showAlert("alert", d.message || "Delete failed."); }
+  }
+
+  // Auto-refresh if returning from transactions page after a stock update
+  if (localStorage.getItem("productsNeedRefresh") === "true") {
+    localStorage.removeItem("productsNeedRefresh");
+    showAlert("alert", "Product quantities updated from a recent transaction.", "success");
+  }
+
+  loadProducts();
+</script>
+</body>
+</html>

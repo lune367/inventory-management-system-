@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Register — Inventory System</title>
+<link rel="stylesheet" href="style.css"/>
+<style>
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+
+  .register-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 40px 36px;
+    width: 100%;
+    max-width: 400px;
+    box-shadow: var(--shadow);
+    animation: slideUp 0.3s ease;
+  }
+
+  .register-brand {
+    font-family: 'Syne', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    margin-bottom: 28px;
+    text-align: center;
+  }
+
+  .register-title {
+    font-family: 'Syne', sans-serif;
+    font-size: 26px;
+    font-weight: 700;
+    text-align: center;
+    margin-bottom: 6px;
+    letter-spacing: -0.5px;
+  }
+
+  .register-sub {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+    margin-bottom: 28px;
+  }
+
+  .register-btn {
+    width: 100%;
+    padding: 11px;
+    background: var(--green);
+    color: #fff;
+    border: none;
+    border-radius: 9px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-top: 8px;
+    transition: background 0.15s;
+  }
+
+  .register-btn:hover { background: #16a34a; }
+  .register-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  .login-link {
+    text-align: center;
+    margin-top: 18px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .login-link a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+  }
+
+  .login-link a:hover { text-decoration: underline; }
+
+  .role-note {
+    background: rgba(59,130,246,0.08);
+    border: 1px solid rgba(59,130,246,0.2);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 12.5px;
+    color: var(--accent);
+    margin-bottom: 16px;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<div class="register-card">
+  <div class="register-brand">Inventory Management System</div>
+  <div class="register-title">Create Account</div>
+  <div class="register-sub">Register a new user</div>
+
+  <div id="registerAlert" class="alert"></div>
+
+  <div class="role-note">
+    ℹ️ <strong>Admin</strong> can manage products, suppliers, users.<br>
+    <strong>Staff</strong> can view data and create transactions only.
+  </div>
+
+  <div class="form-group">
+    <label>Username</label>
+    <input type="text" id="userName" placeholder="Enter username" autocomplete="username"/>
+  </div>
+
+  <div class="form-group">
+    <label>Password</label>
+    <div class="input-wrap">
+      <input type="password" id="password" placeholder="Enter password"/>
+      <button class="toggle-pw" onclick="togglePw('password')" type="button">👁</button>
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Confirm Password</label>
+    <div class="input-wrap">
+      <input type="password" id="confirmPassword" placeholder="Re-enter password"/>
+      <button class="toggle-pw" onclick="togglePw('confirmPassword')" type="button">👁</button>
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Role</label>
+    <select id="userRole">
+      <option value="">Select role</option>
+      <option value="admin">Admin</option>
+      <option value="staff">Staff</option>
+    </select>
+  </div>
+
+  <button class="register-btn" id="registerBtn" onclick="doRegister()">Create Account</button>
+
+  <div class="login-link">
+    Already have an account? <a href="login.html">Login here</a>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  // If already logged in, redirect to home
+  if (getToken()) window.location.href = "index.html";
+
+  function togglePw(id) {
+    const inp = document.getElementById(id);
+    inp.type = inp.type === "password" ? "text" : "password";
+  }
+
+  async function doRegister() {
+    const userName       = document.getElementById("userName").value.trim();
+    const password       = document.getElementById("password").value;
+    const confirmPassword= document.getElementById("confirmPassword").value;
+    const userRole       = document.getElementById("userRole").value;
+
+    // Validation
+    if (!userName || !password || !confirmPassword || !userRole) {
+      showAlert("registerAlert", "All fields are required.", "error");
+      return;
+    }
+
+    if (userName.length < 3) {
+      showAlert("registerAlert", "Username must be at least 3 characters.", "error");
+      return;
+    }
+
+    if (password.length < 6) {
+      showAlert("registerAlert", "Password must be at least 6 characters.", "error");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      showAlert("registerAlert", "Passwords do not match.", "error");
+      return;
+    }
+
+    const btn = document.getElementById("registerBtn");
+    btn.disabled = true;
+    btn.textContent = "Creating account...";
+
+    try {
+      const res = await fetch("http://localhost:5001/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userName, password, userRole })
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        showAlert("registerAlert", data.message || "Registration failed.", "error");
+        return;
+      }
+
+      // Success — show message then redirect to login
+      showAlert("registerAlert", "Account created successfully! Redirecting to login...", "success");
+      setTimeout(() => window.location.href = "login.html", 1800);
+
+    } catch (err) {
+      showAlert("registerAlert", "Cannot connect to server. Make sure backend is running.", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Create Account";
+    }
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Enter") doRegister();
+  });
+</script>
+</body>
+</html>

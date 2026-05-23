@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Users — Inventory System</title>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<div id="navHolder"></div>
+
+<main>
+  <div class="page-header">
+    <h1 class="page-title">Users</h1>
+    <button class="btn btn-green" onclick="openAdd()">+ Add User</button>
+  </div>
+
+  <div id="alert" class="alert"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Username</th>
+          <th>Role</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="userBody">
+        <tr class="loading-row"><td colspan="4">Loading...</td></tr>
+      </tbody>
+    </table>
+    <div class="table-footer" id="userCount"></div>
+  </div>
+</main>
+
+<!-- Add / Edit Modal -->
+<div class="modal-overlay" id="userModal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="modalTitle">Add User</span>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+
+    <div id="modalAlert" class="alert alert-error"></div>
+
+    <div class="form-group">
+      <label>Username</label>
+      <input type="text" id="fUserName" placeholder="Enter username"/>
+    </div>
+
+    <div class="form-group">
+      <label id="pwLabel">Password</label>
+      <div class="input-wrap">
+        <input type="password" id="fPassword" placeholder="Enter password"/>
+        <button class="toggle-pw" onclick="togglePw()" type="button">👁</button>
+      </div>
+      <small id="pwHint" style="color:var(--text-muted);font-size:11.5px;margin-top:4px;display:none">
+        Leave blank to keep current password
+      </small>
+    </div>
+
+    <div class="form-group">
+      <label>Role</label>
+      <select id="fRole">
+        <option value="">Select role</option>
+        <option value="admin">admin</option>
+        <option value="staff">staff</option>
+      </select>
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveUser()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  requireAuth();
+
+  // Redirect non-admins away
+  if (getUserRole() !== "admin") window.location.href = "index.html";
+
+  document.getElementById("navHolder").innerHTML = buildNav("Users");
+
+  let editingID = null;
+  let allUsers  = [];
+
+  async function loadUsers() {
+    const res = await apiFetch("/user/view");
+    if (!res) return;
+    allUsers = await res.json();
+    renderTable(allUsers);
+  }
+
+  function renderTable(users) {
+    const tbody = document.getElementById("userBody");
+    const count = document.getElementById("userCount");
+
+    if (!users.length) {
+      tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><p>No users found</p></div></td></tr>`;
+      count.textContent = "Showing 0 users";
+      return;
+    }
+
+    tbody.innerHTML = users.map(u => {
+      const roleBadge = u.userRole === "admin"
+        ? `<span class="badge badge-blue">admin</span>`
+        : `<span class="badge badge-orange">staff</span>`;
+
+      const isSelf = u.userID === +getUserID();
+
+      return `
+        <tr>
+          <td>${u.userID}</td>
+          <td style="color:var(--text);font-weight:500">${u.userName}</td>
+          <td>${roleBadge}</td>
+          <td>
+            <div class="actions">
+              <button class="btn btn-orange btn-sm" onclick="openEdit(${u.userID})">Update</button>
+              <button class="btn btn-red btn-sm" onclick="deleteUser(${u.userID})"
+                ${isSelf ? "disabled title='Cannot delete yourself'" : ""}>Delete</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join("");
+
+    count.textContent = `Showing 1 to ${users.length} of ${users.length} users`;
+  }
+
+  function openAdd() {
+    editingID = null;
+    document.getElementById("modalTitle").textContent = "Add User";
+    document.getElementById("fUserName").value  = "";
+    document.getElementById("fPassword").value  = "";
+    document.getElementById("fRole").value      = "";
+    document.getElementById("pwHint").style.display  = "none";
+    document.getElementById("userModal").classList.add("open");
+  }
+
+  function openEdit(id) {
+    const u = allUsers.find(x => x.userID === id);
+    if (!u) return;
+    editingID = id;
+    document.getElementById("modalTitle").textContent = "Update User";
+    document.getElementById("fUserName").value = u.userName;
+    document.getElementById("fPassword").value = "";
+    document.getElementById("fRole").value     = u.userRole;
+    document.getElementById("pwHint").style.display = "block";
+    document.getElementById("userModal").classList.add("open");
+  }
+
+  function closeModal() {
+    document.getElementById("userModal").classList.remove("open");
+    document.getElementById("modalAlert").classList.remove("show");
+  }
+
+  function togglePw() {
+    const inp = document.getElementById("fPassword");
+    inp.type = inp.type === "password" ? "text" : "password";
+  }
+
+  async function saveUser() {
+    const userName = document.getElementById("fUserName").value.trim();
+    const password = document.getElementById("fPassword").value;
+    const userRole = document.getElementById("fRole").value;
+
+    if (!userName || !userRole) {
+      showAlert("modalAlert", "Username and role are required.");
+      return;
+    }
+
+    if (!editingID && !password) {
+      showAlert("modalAlert", "Password is required for new users.");
+      return;
+    }
+
+    let res;
+    if (editingID) {
+      const body = { userName, userRole };
+      if (password) body.password = password;
+      res = await apiFetch(`/user/update/${editingID}`, {
+        method: "PUT",
+        body: JSON.stringify(body)
+      });
+    } else {
+      // Use /auth/register so password is hashed
+      res = await apiFetch("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ userName, password, userRole })
+      });
+    }
+
+    if (!res) return;
+    const data = await res.json();
+    if (!res.ok) { showAlert("modalAlert", data.message || "Something went wrong."); return; }
+
+    closeModal();
+    loadUsers();
+    showAlert("alert", editingID ? "User updated!" : "User added!", "success");
+  }
+
+  async function deleteUser(id) {
+    if (!confirm("Delete this user?")) return;
+    const res = await apiFetch(`/user/delete/${id}`, { method: "DELETE" });
+    if (!res) return;
+    if (res.ok) { loadUsers(); showAlert("alert", "User deleted.", "success"); }
+    else { const d = await res.json(); showAlert("alert", d.message || "Delete failed."); }
+  }
+
+  loadUsers();
+</script>
+</body>
+</html>
